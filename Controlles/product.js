@@ -1,47 +1,72 @@
-const Product = require('../models/product');
-const User = require('../models/user');
-const slugify = require('slugify');
-const path = require('path');
+const Product = require("../models/product");
+const User = require("../models/user");
+const slugify = require("slugify");
+const path = require("path");
 
 exports.create = async (req, res) => {
-  console.log(req.body); // Ensure you're receiving the correct data in the request body
+  console.log("Incoming Product Body:", req.files);
 
   try {
     const { files, body } = req;
 
-    // Parse ficheTech if it exists in the body
-    if (body.ficheTech) {
+    // Parse JSON fields from string to objects
+    if (body.ficheTech && typeof body.ficheTech === "string") {
       body.ficheTech = JSON.parse(body.ficheTech);
     }
-
-    let imagePath = '';
-    let pdfPath = '';
-    let videoPath = '';
-
-    if (files.imageFile) {
-      imagePath = path.join('/uploads/images', files.imageFile[0].filename);
+    if (body.colors && typeof body.colors === "string") {
+      body.colors = JSON.parse(body.colors);
+    }
+    if (body.sizes && typeof body.sizes === "string") {
+      body.sizes = JSON.parse(body.sizes);
     }
 
-    if (files.pdf) {
-      pdfPath = path.join('/uploads/pdfs', files.pdf[0].filename);
+    // Convert sizes.price to Number
+    if (body.sizes && Array.isArray(body.sizes)) {
+      body.sizes = body.sizes.map((s) => ({
+        ...s,
+        price: Number(s.price) || 0,
+      }));
     }
 
-    if (files.video) {
-      videoPath = path.join('/uploads/videos', files.video[0].filename);
+    let imagePath = "";
+    let pdfPath = "";
+    let videoPath = "";
+
+    // Handle single files
+    if (files?.imageFile) {
+      imagePath = path.join("/uploads/images", files.imageFile[0].filename);
+    }
+    if (files?.pdf) {
+      pdfPath = path.join("/uploads/pdfs", files.pdf[0].filename);
+    }
+    if (files?.video) {
+      videoPath = path.join("/uploads/videos", files.video[0].filename);
     }
 
+    // Handle multiple media files (images/videos)
+    let media = [];
+    if (files?.mediaFiles) {
+      media = files.mediaFiles.map((file) => ({
+        type: file.mimetype.startsWith("image") ? "image" : "video",
+        src: path.join("/uploads/media", file.filename), // Adjust path if you store files differently
+      }));
+    }
+
+    // Create the product document
     const newProduct = new Product({
       ...body,
       slug: slugify(body.Title),
-      Image: imagePath, // Assuming Image is still necessary for the product
+      Image: imagePath,
       pdf: pdfPath,
       video: videoPath,
+      media, // Save media array
     });
 
     const savedProduct = await newProduct.save();
+
     res.json(savedProduct);
   } catch (err) {
-    console.log(err);
+    console.error("Product creation error:", err);
     res.status(400).json({
       err: err.message,
     });
@@ -55,17 +80,17 @@ exports.remove = async (req, res) => {
     const deleted = await Product.findOneAndDelete({ slug }).exec();
 
     if (!deleted) {
-      return res.status(404).json({ message: 'Product not found' });
+      return res.status(404).json({ message: "Product not found" });
     }
 
     res.status(200).json({
-      message: 'Product successfully deleted',
+      message: "Product successfully deleted",
       product: deleted,
     });
   } catch (err) {
     console.error(err);
     res.status(500).json({
-      message: 'An error occurred while deleting the product',
+      message: "An error occurred while deleting the product",
       error: err.message,
     });
   }
@@ -79,98 +104,126 @@ exports.read = async (req, res) => {
 
 const deleteFile = async (filePath) => {
   try {
-    await fs.unlink(path.join(__dirname, '..', filePath));
+    await fs.unlink(path.join(__dirname, "..", filePath));
   } catch (error) {
     console.error(`Error deleting file: ${filePath}`, error);
   }
 };
 
 exports.update = async (req, res) => {
-  console.log(req.body); // Ensure you're receiving the correct data in the request body
+  console.log(req.files); // Debug uploaded files
 
   try {
-    // Extract fields from request body
     const { Title, imageFile, Image, ficheTech, ...rest } = req.body;
-    let updateData = { ...rest }; // Copy other fields from the request body
+    let updateData = { ...rest };
 
-    // Include Title in updateData if provided
+    // Title and slug
     if (Title) {
       updateData.Title = Title;
       updateData.slug = slugify(Title);
     }
 
-    // Parse ficheTech if it is a string
-    if (typeof ficheTech === 'string') {
+    // Parse JSON fields
+    if (typeof ficheTech === "string") {
       try {
         updateData.ficheTech = JSON.parse(ficheTech);
-      } catch (error) {
-        console.error('Error parsing ficheTech:', error);
-        return res.status(400).send('Invalid ficheTech format');
+      } catch (err) {
+        return res.status(400).send("Invalid ficheTech format");
       }
     }
 
-    // Check for uploaded files
-    if (req.files) {
-      if (req.files.imageFile) {
-        const newImagePath = `/uploads/images/${req.files.imageFile[0].filename}`;
-
-        // Delete old image if it exists and is different from the new one
-        if (Image && Image !== newImagePath) {
-          await deleteFile(path.join(__dirname, '..', Image));
-        }
-
-        // Save new image path
-        updateData.Image = newImagePath;
-      }
-
-      if (req.files.pdf) {
-        const newPdfPath = `/uploads/pdfs/${req.files.pdf[0].filename}`;
-
-        // Delete old pdf if it exists
-        if (updateData.pdf && updateData.pdf !== newPdfPath) {
-          await deleteFile(path.join(__dirname, '..', updateData.pdf));
-        }
-
-        // Save new pdf path
-        updateData.pdf = newPdfPath;
-      }
-
-      if (req.files.video) {
-        const newVideoPath = `/uploads/videos/${req.files.video[0].filename}`;
-
-        // Delete old video if it exists
-        if (updateData.video && updateData.video !== newVideoPath) {
-          await deleteFile(path.join(__dirname, '..', updateData.video));
-        }
-
-        // Save new video path
-        updateData.video = newVideoPath;
+    if (typeof req.body.colors === "string") {
+      try {
+        updateData.colors = JSON.parse(req.body.colors);
+      } catch (err) {
+        return res.status(400).send("Invalid colors format");
       }
     }
 
-    // If the user resets the image (sets it to empty or 'null'), delete the old image
+    if (typeof req.body.sizes === "string") {
+      try {
+        updateData.sizes = JSON.parse(req.body.sizes);
+      } catch (err) {
+        return res.status(400).send("Invalid sizes format");
+      }
+    }
+
+    if (Array.isArray(updateData.sizes)) {
+      updateData.sizes = updateData.sizes.map((s) => ({
+        ...s,
+        price: Number(s.price) || 0,
+      }));
+    }
+
+    // Fetch existing product to preserve old media
+    const existingProduct = await Product.findOne({
+      slug: req.params.slug,
+    }).exec();
+    if (!existingProduct) return res.status(404).send("Product not found");
+
+    // ✅ Append new media to existing media
+    if (req.files?.mediaFiles) {
+      const newMedia = req.files.mediaFiles.map((file) => ({
+        type: file.mimetype.startsWith("image") ? "image" : "video",
+        src: `/uploads/media/${file.filename}`,
+      }));
+
+      // Append to existing media
+      updateData.media = [...(existingProduct.media || []), ...newMedia];
+    }
+
+    // ✅ Image update
+    if (req.files?.imageFile) {
+      const newImagePath = `/uploads/media/${req.files.imageFile[0].filename}`;
+
+      if (Image && Image !== newImagePath) {
+        await deleteFile(path.join(__dirname, "..", Image));
+      }
+
+      updateData.Image = newImagePath;
+    }
+
+    // ✅ PDF update
+    if (req.files?.pdf) {
+      const newPdfPath = `/uploads/pdfs/${req.files.pdf[0].filename}`;
+      if (existingProduct.pdf && existingProduct.pdf !== newPdfPath) {
+        await deleteFile(path.join(__dirname, "..", existingProduct.pdf));
+      }
+      updateData.pdf = newPdfPath;
+    }
+
+    // ✅ Video update
+    if (req.files?.video) {
+      const newVideoPath = `/uploads/videos/${req.files.video[0].filename}`;
+      if (existingProduct.video && existingProduct.video !== newVideoPath) {
+        await deleteFile(path.join(__dirname, "..", existingProduct.video));
+      }
+      updateData.video = newVideoPath;
+    }
+
+    // ✅ Reset image if requested
     if (
       imageFile &&
-      (imageFile === 'null' ||
-        (Array.isArray(imageFile) && imageFile.includes('null')))
+      (imageFile === "null" ||
+        (Array.isArray(imageFile) && imageFile.includes("null")))
     ) {
       if (Image) {
-        await deleteFile(path.join(__dirname, '..', Image));
+        await deleteFile(path.join(__dirname, "..", Image));
       }
-      updateData.Image = ''; // Ensure Image field is set to empty
+      updateData.Image = "";
     }
 
-    // Perform the update operation
-    const update = await Product.findOneAndUpdate(
+    // ✅ Perform update
+    const updated = await Product.findOneAndUpdate(
       { slug: req.params.slug },
       updateData,
       { new: true }
     ).exec();
 
-    res.json(update);
+    res.json(updated);
   } catch (err) {
-    console.error('Product update error:', err);
-    return res.status(400).send('Product update failed');
+    console.error("Product update error:", err);
+    res.status(400).json({ err: err.message });
   }
 };
 exports.searchProducts = async (req, res) => {
@@ -179,12 +232,12 @@ exports.searchProducts = async (req, res) => {
     let {
       page = 1,
       itemsPerPage = 10,
-      sort = 'Dernières Nouveautés',
+      sort = "Dernières Nouveautés",
       filters = {}, // Assuming filters is an object containing the filter criteria
     } = req.body;
 
-    console.log('Search query:', query); // Log the search query for debugging
-    console.log('Received filters:', filters); // Log the filters for debugging
+    console.log("Search query:", query); // Log the search query for debugging
+    console.log("Received filters:", filters); // Log the filters for debugging
 
     page = parseInt(page, 10);
     const limit = parseInt(itemsPerPage, 10);
@@ -192,10 +245,10 @@ exports.searchProducts = async (req, res) => {
 
     let sortCriteria;
     switch (sort) {
-      case 'Dernières Nouveautés':
+      case "Dernières Nouveautés":
         sortCriteria = { createdAt: -1 };
         break;
-      case 'Meilleures ventes':
+      case "Meilleures ventes":
         sortCriteria = { sold: -1 };
         break;
       default:
@@ -207,7 +260,7 @@ exports.searchProducts = async (req, res) => {
       $and: [
         {
           $or: [
-            { Title: { $regex: query, $options: 'i' } },
+            { Title: { $regex: query, $options: "i" } },
             // Uncomment to enable searching by description and category
             // { Description: { $regex: query, $options: 'i' } },
             // { Category: { $regex: query, $options: 'i' } },
@@ -230,7 +283,7 @@ exports.searchProducts = async (req, res) => {
       searchQuery.$and.push({ subCategory: { $in: filters.subCategory } });
     }
 
-    console.log('Search Query Object:', searchQuery); // Log the final query object
+    console.log("Search Query Object:", searchQuery); // Log the final query object
 
     // Fetch the products based on the search query, filters, sorting, and pagination
     const products = await Product.find(searchQuery)
@@ -250,13 +303,13 @@ exports.searchProducts = async (req, res) => {
         currentPage: page,
       });
     } else {
-      res.status(404).json({ message: 'No products found matching the query' });
+      res.status(404).json({ message: "No products found matching the query" });
     }
   } catch (err) {
-    console.error('Error searching products:', err);
+    console.error("Error searching products:", err);
     res
       .status(500)
-      .json({ error: 'Failed to search products', details: err.message });
+      .json({ error: "Failed to search products", details: err.message });
   }
 };
 
@@ -266,11 +319,11 @@ exports.list = async (req, res) => {
     let {
       page = 1,
       itemsPerPage = 10,
-      sort = 'Dernières Nouveautés',
+      sort = "Dernières Nouveautés",
       filters = {}, // Assuming filters is an object containing the filter criteria
     } = req.body;
 
-    console.log('Received filters:', filters);
+    console.log("Received filters:", filters);
 
     page = parseInt(page, 10);
     const limit = parseInt(itemsPerPage, 10);
@@ -278,10 +331,10 @@ exports.list = async (req, res) => {
 
     let sortCriteria;
     switch (sort) {
-      case 'Dernières Nouveautés':
+      case "Dernières Nouveautés":
         sortCriteria = { createdAt: -1 };
         break;
-      case 'Meilleures ventes':
+      case "Meilleures ventes":
         sortCriteria = { sold: -1 };
         break;
       default:
@@ -304,7 +357,7 @@ exports.list = async (req, res) => {
     if (filters.subCategory && filters.subCategory.length > 0) {
       query.subCategory = { $in: filters.subCategory };
     }
-    console.log('Query Object:', query);
+    console.log("Query Object:", query);
 
     // Fetch the products based on the query, sorting, and pagination
     const products = await Product.find(query)
@@ -333,7 +386,7 @@ exports.getProductsByCategory = async (req, res) => {
     let {
       page = 1,
       itemsPerPage = 10,
-      sort = 'Dernières Nouveautés',
+      sort = "Dernières Nouveautés",
       filters = {},
     } = req.body;
 
@@ -343,10 +396,10 @@ exports.getProductsByCategory = async (req, res) => {
 
     let sortCriteria;
     switch (sort) {
-      case 'Dernières Nouveautés':
+      case "Dernières Nouveautés":
         sortCriteria = { createdAt: -1 };
         break;
-      case 'Meilleures ventes':
+      case "Meilleures ventes":
         sortCriteria = { sold: -1 };
         break;
       default:
@@ -354,7 +407,7 @@ exports.getProductsByCategory = async (req, res) => {
     }
 
     const category = req.params.category;
-    console.log('Category received:', category);
+    console.log("Category received:", category);
 
     const query = { Category: category };
 
@@ -368,7 +421,7 @@ exports.getProductsByCategory = async (req, res) => {
       query.subCategory = { $in: filters.subCategory };
     }
 
-    console.log('Final Query Object:', query);
+    console.log("Final Query Object:", query);
 
     const products = await Product.find(query)
       .sort(sortCriteria)
@@ -386,7 +439,7 @@ exports.getProductsByCategory = async (req, res) => {
         currentPage: page,
       });
     } else {
-      console.error('No products found for this category:', category);
+      console.error("No products found for this category:", category);
       res.status(404).json({
         message: `No products found for category "${category}" with the applied filters`,
         query,
@@ -395,9 +448,9 @@ exports.getProductsByCategory = async (req, res) => {
       });
     }
   } catch (err) {
-    console.error('Error fetching products:', err);
+    console.error("Error fetching products:", err);
     res.status(500).json({
-      error: 'Failed to fetch products by category',
+      error: "Failed to fetch products by category",
       details: err.message,
     });
   }
@@ -434,14 +487,24 @@ exports.getBestSellers = async (req, res) => {
 
 exports.getProductTitlesByCategories = async (req, res) => {
   try {
-    const products = await Product.find({
-      Category: { $in: ['Imprimante', 'Photocopieur'] },
-    }).select('Title');
+    const products = await Product.find({}).select("Title");
     const productTitles = products.map((product) => product.Title);
     res.json(productTitles);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'Failed to fetch product titles' });
+    res.status(500).json({ error: "Failed to fetch product titles" });
+  }
+};
+
+// controllers/product.js or similar
+exports.getProductOrder = async (req, res) => {
+  try {
+    const products = await Product.find().select("Title Price sizes colors");
+
+    res.json(products);
+  } catch (err) {
+    console.error("Error fetching products:", err);
+    res.status(500).json({ error: "Failed to fetch product data" });
   }
 };
 
@@ -449,12 +512,12 @@ exports.getProductByTitle = async (req, res) => {
   try {
     const product = await Product.findOne({ Title: req.params.title });
     if (!product) {
-      return res.status(404).json({ error: 'Product not found' });
+      return res.status(404).json({ error: "Product not found" });
     }
     res.json(product);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'Failed to fetch product data' });
+    res.status(500).json({ error: "Failed to fetch product data" });
   }
 };
 exports.saveProductOfTheYear = async (req, res) => {
@@ -462,7 +525,7 @@ exports.saveProductOfTheYear = async (req, res) => {
     const { title } = req.body;
     const product = await Product.findOne({ Title: title });
     if (!product) {
-      return res.status(404).json({ error: 'Product not found' });
+      return res.status(404).json({ error: "Product not found" });
     }
 
     // Set all products' isProductOfTheYear to false
@@ -472,10 +535,10 @@ exports.saveProductOfTheYear = async (req, res) => {
     product.isProductOfTheYear = true;
     await product.save();
 
-    res.status(200).json({ message: 'Product of the Year saved successfully' });
+    res.status(200).json({ message: "Product of the Year saved successfully" });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'Failed to save Product of the Year' });
+    res.status(500).json({ error: "Failed to save Product of the Year" });
   }
 };
 
@@ -483,7 +546,7 @@ exports.getProductOfTheYear = async (req, res) => {
   try {
     const product = await Product.findOne({ isProductOfTheYear: true });
     if (!product) {
-      return res.status(404).json({ error: 'Product of the Year not found' });
+      return res.status(404).json({ error: "Product of the Year not found" });
     }
     res.json(product);
   } catch (err) {
